@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>크롬 공룡 게임 — 3층 RGB 분할</title>
+<meta name="claude:search" content="A Chrome dinosaur running game split into three stacked screens tinted red, green and blue, labelled floor 1, 2 and 3. All three show the same run at once. When a mission is cleared the three screens slide together and recombine into a single normal black-and-white screen, then split apart again when the next mission starts. Includes jumping, ducking, a super jump, an underground dash skill, birds, cactuses, a house and puddles.">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    min-height:100vh; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap:12px; padding:16px; color:#d8dee9; user-select:none;
+    font-family:"Courier New",Courier,monospace;
+    background:radial-gradient(1000px 600px at 50% -10%,#141b2c 0%,#080b14 60%,#05070e 100%);
+  }
+  .wrap{width:100%; max-width:920px}
+
+  /* ---- 미션 바 ---- */
+  .mission{
+    display:flex; align-items:center; gap:14px; padding:11px 16px; margin-bottom:10px;
+    border:1px solid #25304a; border-radius:12px; background:rgba(16,22,38,.9);
+  }
+  .mtag{
+    font-size:11px; font-weight:bold; letter-spacing:.14em; padding:4px 9px; border-radius:6px;
+    background:#1d2740; color:#8fa6cc; white-space:nowrap;
+  }
+  .mname{font-size:14px; font-weight:bold; color:#eaf0fb; white-space:nowrap}
+  .mbar{flex:1; height:8px; border-radius:99px; background:#121a2c; overflow:hidden; min-width:60px}
+  .mbar i{display:block; height:100%; width:0%; border-radius:99px; transition:width .12s linear;
+    background:linear-gradient(90deg,#ef4444 0%,#22c55e 50%,#3b82f6 100%)}
+  .mpct{font-size:12px; color:#8fa6cc; min-width:42px; text-align:right}
+
+  .stage{
+    border:1px solid #25304a; border-radius:14px; overflow:hidden; background:#05060a;
+    box-shadow:0 24px 60px rgba(0,0,0,.6);
+  }
+  canvas{display:block; width:100%; height:auto}
+
+  .guide{
+    margin-top:10px; padding:11px 16px; border:1px solid #25304a; border-radius:12px;
+    background:rgba(16,22,38,.75); font-size:12px; line-height:1.9;
+    display:flex; flex-wrap:wrap; gap:6px 18px; justify-content:center; color:#9fb0cc;
+  }
+  kbd{
+    background:#1d2740; border:1px solid #334065; border-bottom-width:2px; border-radius:4px;
+    padding:1px 6px; font-size:11px; font-weight:bold; color:#cfe0ff;
+  }
+  .c1{color:#ff6b6b} .c2{color:#5ddf8a} .c3{color:#6aa6ff}
+
+  footer{
+    margin-top:14px; text-align:center; font-size:11px; line-height:1.8; color:#5b6880;
+    border-top:1px solid #1d2740; padding-top:12px;
+  }
+  footer .by{font-weight:bold; letter-spacing:.14em; color:#8092ad; margin-bottom:3px}
+  @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="mission">
+    <span class="mtag" id="mTag">MISSION 1</span>
+    <span class="mname" id="mName">선인장 구간</span>
+    <span class="mbar"><i id="mBar"></i></span>
+    <span class="mpct" id="mPct">0%</span>
+  </div>
+
+  <div class="stage"><canvas id="cv" width="880" height="640"></canvas></div>
+
+  <div class="guide">
+    <span><kbd>Space</kbd> / <kbd>↑</kbd> 점프 · 지상 복귀</span>
+    <span><kbd>↓</kbd>+<kbd>Space</kbd> 점프 부스트</span>
+    <span><kbd>X</kbd> / <kbd>Shift</kbd> 땅 밑 진입</span>
+    <span><kbd>R</kbd> 재시작</span>
+    <span><b class="c1">1층 RED</b> · <b class="c2">2층 GREEN</b> · <b class="c3">3층 BLUE</b> — 세 층이 겹치면 한 화면</span>
+  </div>
+
+  <footer>
+    <div class="by">SCM -  Ph.D KIM</div>
+    본 자료는 개인 학습 목적으로 자유롭게 이용하실 수 있습니다.<br>
+    학원 수업·강의 등 상업적 용도로 무단 사용할 경우 저작권 침해에 해당할 수 있습니다.
+  </footer>
+</div>
+
+<script>
+/* ==========================================================================
+   크롬 공룡 게임 — 3층 RGB 분할 / 미션 클리어 시 한 화면으로 합체
+   1층 RED · 2층 GREEN · 3층 BLUE
+   세 층은 같은 게임을 RGB 채널로 나눠 보여준다. 정확히 겹치면
+   R+G+B 가 합쳐져 원래의 흑백 화면이 된다.
+   SCM -  Ph.D KIM
+   ========================================================================== */
+(function(){
+'use strict';
+
+/* ---------------- 화면 구성 ---------------- */
+const WW=840, WH=310;             // 게임 세계 크기
+const CW=880, CH=640;             // 전체 캔버스
+const SPLIT_S=0.60, GAP=14;
+const sw=WW*SPLIT_S, sh=WH*SPLIT_S;
+const SX=(CW-sw)/2, SY=(CH-(sh*3+GAP*2))/2;
+const MX=(CW-WW)/2, MY=(CH-WH)/2;
+
+/* 위에서 아래로: 3층 → 2층 → 1층 (1층이 맨 아래) */
+const LAYERS=[
+  {label:'3층', ch:'#0000ff', ui:'#6aa6ff'},
+  {label:'2층', ch:'#00ff00', ui:'#5ddf8a'},
+  {label:'1층', ch:'#ff0000', ui:'#ff6b6b'}
+];
+
+const main=document.getElementById('cv');
+const mctx=main.getContext('2d');
+
+const sceneC=document.createElement('canvas'); sceneC.width=WW; sceneC.height=WH;
+const ctx=sceneC.getContext('2d');                 // 게임 장면은 여기에 그린다
+
+const chan=[], cctx=[];
+for(let i=0;i<3;i++){
+  const c=document.createElement('canvas'); c.width=WW; c.height=WH;
+  chan.push(c); cctx.push(c.getContext('2d'));
+}
+
+/* ---------------- 게임 상수 ---------------- */
+const GROUND_Y=205, UNDERGROUND_Y=285;
+const GRAVITY=0.68, JUMP_FORCE=-13.5, SUPER_JUMP_FORCE=-15.4;
+const FAST_FALL_GRAVITY=1.65, UNDERGROUND_MAX_FRAMES=84;
+const HOUSE_TOP_HITBOX_EXTENSION=95;
+const MAX_SPEED=24.0;
+const HIGH_SCORE_KEY='chrome_dino_rgb3_high_v1';
+const STEP=1000/60;
+
+/* ---------------- 미션 ---------------- */
+const MISSIONS=[
+  {t:160, n:'선인장 구간'},
+  {t:220, n:'땅 밑 선인장 구간'},
+  {t:260, n:'거대 선인장 구간'},
+  {t:300, n:'작은 집 구간'},
+  {t:340, n:'새 떼 구간'},
+  {t:380, n:'물웅덩이 가속 구간'}
+];
+const missionDef=i=> i<MISSIONS.length ? MISSIONS[i]
+  : {t:420, n:'무한 구간 '+(i-MISSIONS.length+1)};
+
+/* ---------------- 상태 ---------------- */
+let phase='READY';        // READY | PLAY | MERGE | HOLD | SPLIT | OVER
+let phaseT=0;             // 프레임 단위 타이머
+let merge=0;              // 0 = 3층 분할, 1 = 완전 합체
+let score=0, highScore=Number(localStorage.getItem(HIGH_SCORE_KEY)||0);
+let speed=6.5, frameCount=0, obstacleTimer=0, groundOffset=0;
+let boostBanner=0;
+let missionIdx=0, missionGain=0;
+let flash=0;
+
+const mTag=document.getElementById('mTag'), mName=document.getElementById('mName');
+const mBar=document.getElementById('mBar'), mPct=document.getElementById('mPct');
+
+function syncMissionUI(){
+  const d=missionDef(missionIdx);
+  mTag.textContent='MISSION '+(missionIdx+1);
+  mName.textContent=d.n;
+  const p=Math.max(0,Math.min(1,missionGain/d.t));
+  mBar.style.width=(p*100)+'%';
+  mPct.textContent=Math.floor(p*100)+'%';
+}
+
+/* 미션 단계별 해금 */
+const hasUnderground=()=>missionIdx>=1;
+const hasGiant      =()=>missionIdx>=2;
+const hasHouse      =()=>missionIdx>=3;
+const hasBird       =()=>missionIdx>=4;
+const hasPuddle     =()=>missionIdx>=5;
+const birdDouble    =()=>missionIdx>=5;
+
+/* ---------------- 공룡 ---------------- */
+const dino={
+  x:60, y:GROUND_Y, width:42, height:46, duckHeight:28,
+  vy:0, isGrounded:true, isDucking:false, isSuperJump:false,
+  canUseUndergroundSkill:false, isUnderground:false, undergroundTimer:0, legFrame:0,
+
+  get currentHeight(){
+    if(this.isUnderground) return 26;
+    return this.isDucking&&this.isGrounded ? this.duckHeight : this.height;
+  },
+  get currentWidth(){
+    if(this.isUnderground) return 52;
+    return this.isDucking&&this.isGrounded ? 54 : this.width;
+  },
+  jumpOrSurface(){
+    if(phase==='READY'){ startGame(); return; }
+    if(phase!=='PLAY') return;
+    if(this.isUnderground){
+      this.isUnderground=false; this.undergroundTimer=0;
+      this.canUseUndergroundSkill=false; this.isSuperJump=false;
+      this.y=GROUND_Y; this.vy=JUMP_FORCE*0.78;
+      this.isGrounded=false; this.isDucking=false; return;
+    }
+    if(this.isGrounded){
+      const sj=this.isDucking;
+      this.vy=sj?SUPER_JUMP_FORCE:JUMP_FORCE;
+      this.isSuperJump=sj; this.canUseUndergroundSkill=sj;
+      this.isGrounded=false; this.isDucking=false;
+    }
+  },
+  activateUndergroundSkill(){
+    if(phase!=='PLAY') return;
+    if(!this.isGrounded&&!this.isUnderground&&this.isSuperJump&&this.canUseUndergroundSkill){
+      this.isUnderground=true; this.canUseUndergroundSkill=false; this.isDucking=false;
+      this.vy=0; this.y=UNDERGROUND_Y; this.undergroundTimer=UNDERGROUND_MAX_FRAMES;
+    }
+  },
+  setDuck(d){ this.isDucking=d; },
+  reset(){
+    this.y=GROUND_Y; this.vy=0; this.isGrounded=true; this.isDucking=false;
+    this.isSuperJump=false; this.canUseUndergroundSkill=false;
+    this.isUnderground=false; this.undergroundTimer=0;
+  },
+  update(){
+    if(this.isUnderground){
+      this.undergroundTimer--;
+      if(frameCount%6===0) this.legFrame=(this.legFrame+1)%2;
+      if(this.undergroundTimer<=0){
+        this.isUnderground=false; this.isSuperJump=false;
+        this.y=GROUND_Y; this.vy=-5.5; this.isGrounded=false;
+      }
+      return;
+    }
+    if(!this.isGrounded){
+      if(this.isDucking){ this.isSuperJump=false; this.canUseUndergroundSkill=false; }
+      this.vy += this.isDucking?FAST_FALL_GRAVITY:GRAVITY;
+      this.y += this.vy;
+      if(this.y>=GROUND_Y){
+        this.y=GROUND_Y; this.vy=0; this.isGrounded=true;
+        this.isSuperJump=false; this.canUseUndergroundSkill=false;
+      }
+    }
+    if(this.isGrounded&&phase==='PLAY'&&frameCount%6===0) this.legFrame=(this.legFrame+1)%2;
+  },
+  getHitbox(){
+    const padX=7,padTop=6,padBottom=4,h=this.currentHeight;
+    return {x:this.x+padX, y:this.y-h+padTop,
+            width:this.currentWidth-padX*2, height:h-padTop-padBottom};
+  },
+  draw(){
+    ctx.save(); ctx.fillStyle='#3d3d3d';
+    const h=this.currentHeight, topY=this.y-h;
+    if(this.isUnderground){
+      ctx.fillRect(this.x,topY+6,42,14);
+      ctx.fillRect(this.x+36,topY+3,16,12);
+      ctx.fillRect(this.x-8,topY+8,9,7);
+      ctx.fillStyle='#cfcfcf'; ctx.fillRect(this.x+41,topY+6,3,3); ctx.fillStyle='#3d3d3d';
+      if(this.legFrame===0){ ctx.fillRect(this.x+9,topY+20,6,5); ctx.fillRect(this.x+24,topY+20,6,2); }
+      else { ctx.fillRect(this.x+9,topY+20,6,2); ctx.fillRect(this.x+24,topY+20,6,5); }
+      ctx.restore(); return;
+    }
+    if(this.isDucking&&this.isGrounded){
+      ctx.fillRect(this.x,topY+4,42,18);
+      ctx.fillRect(this.x+36,topY,18,14);
+      ctx.fillRect(this.x-8,topY+6,10,8);
+      ctx.fillStyle='#cfcfcf'; ctx.fillRect(this.x+41,topY+3,3,3); ctx.fillStyle='#3d3d3d';
+      if(this.legFrame===0){ ctx.fillRect(this.x+8,topY+22,6,6); ctx.fillRect(this.x+24,topY+22,6,3); }
+      else { ctx.fillRect(this.x+8,topY+22,6,3); ctx.fillRect(this.x+24,topY+22,6,6); }
+    } else {
+      ctx.fillRect(this.x+20,topY,20,18);
+      ctx.fillRect(this.x+20,topY+13,24,6);
+      ctx.fillRect(this.x+8,topY+18,22,18);
+      ctx.fillRect(this.x,topY+15,10,12);
+      ctx.fillRect(this.x+28,topY+22,5,7);
+      ctx.fillStyle='#cfcfcf';
+      if(phase==='OVER'){
+        ctx.fillRect(this.x+25,topY+4,5,5);
+        ctx.fillStyle='#3d3d3d'; ctx.fillRect(this.x+26,topY+5,3,3);
+      } else ctx.fillRect(this.x+25,topY+4,4,4);
+      if(!this.isGrounded&&this.isSuperJump){
+        ctx.fillStyle=this.canUseUndergroundSkill?'#222222':'#777777';
+        ctx.fillRect(this.x+11,topY+48,20,2);
+        ctx.fillRect(this.x+14,topY+52,14,2);
+      }
+      ctx.fillStyle='#3d3d3d';
+      if(!this.isGrounded||phase!=='PLAY'){
+        ctx.fillRect(this.x+11,topY+36,6,10); ctx.fillRect(this.x+21,topY+36,6,10);
+      } else if(this.legFrame===0){
+        ctx.fillRect(this.x+11,topY+36,6,10); ctx.fillRect(this.x+21,topY+36,6,4);
+      } else {
+        ctx.fillRect(this.x+11,topY+36,6,4); ctx.fillRect(this.x+21,topY+36,6,10);
+      }
+    }
+    ctx.restore();
+  }
+};
+
+/* ---------------- 장애물 ---------------- */
+const obstacles=[];
+const clouds=[{x:180,y:48,f:.2},{x:460,y:32,f:.15},{x:710,y:60,f:.25}];
+const hasActiveSmallHouse=()=>obstacles.some(o=>o.type==='small_house');
+
+function spawnBird(){
+  const roll=Math.random();
+  if(roll<0.34){
+    const alt=[GROUND_Y-12,GROUND_Y-38,GROUND_Y-62];
+    obstacles.push({type:'bird',x:WW+20,y:alt[(Math.random()*alt.length)|0],
+      width:42,height:28,wingFrame:0});
+  } else if(roll<0.67){
+    const y=GROUND_Y-82;
+    obstacles.push({type:'dive_bird',x:WW+20,y,baseY:y,width:42,height:28,wingFrame:0,hasDived:false});
+  } else {
+    const baseY=GROUND_Y-46;
+    obstacles.push({type:'wave_bird',x:WW+20,y:baseY,baseY,phase:Math.random()*Math.PI*2,
+      width:42,height:28,wingFrame:0});
+  }
+}
+function spawnObstacle(){
+  const roll=Math.random();
+  const houseChance=hasHouse()?0.07:0;
+  const birdStart=houseChance;
+  const birdEnd=birdStart+(hasBird()?(birdDouble()?0.52:0.26):0);
+
+  if(hasHouse()&&roll<houseChance){
+    obstacles.push({type:'small_house',x:WW+20,y:GROUND_Y,width:64,height:118});
+    return;
+  }
+  if(hasUnderground()&&!hasActiveSmallHouse()&&Math.random()<0.34){
+    obstacles.push({type:'underground_cactus',x:WW+20,y:UNDERGROUND_Y,
+      width:18,height:28+((Math.random()*10)|0)});
+  }
+  if(hasBird()&&roll>=birdStart&&roll<birdEnd){ spawnBird(); return; }
+  if(hasPuddle()&&Math.random()<0.24){
+    obstacles.push({type:'puddle',x:WW+20,y:GROUND_Y+2,width:46,height:8,triggered:false});
+    return;
+  }
+  if(hasGiant()&&roll>=birdEnd&&roll<birdEnd+0.18){
+    obstacles.push({type:'giant_cactus',x:WW+20,y:GROUND_Y,width:30,height:76});
+    return;
+  }
+  const count=Math.random()<0.35?2:1, singleWidth=18;
+  obstacles.push({type:'cactus',x:WW+20,y:GROUND_Y,width:singleWidth*count,
+    height:34+((Math.random()*14)|0),count,singleWidth});
+}
+const hit=(a,b)=>a.x<b.x+b.width&&a.x+a.width>b.x&&a.y<b.y+b.height&&a.y+a.height>b.y;
+
+/* ---------------- 흐름 ---------------- */
+function startGame(){
+  phase='PLAY'; phaseT=0; merge=0;
+  score=0; speed=6.5; frameCount=0; obstacleTimer=35; boostBanner=0;
+  missionIdx=0; missionGain=0; flash=0;
+  obstacles.length=0; dino.reset(); syncMissionUI();
+}
+function gameOver(){
+  phase='OVER'; dino.isUnderground=false;
+  const f=Math.floor(score);
+  if(f>highScore){ highScore=f; try{ localStorage.setItem(HIGH_SCORE_KEY,String(highScore)); }catch(e){} }
+}
+function clearMission(){
+  phase='MERGE'; phaseT=0; flash=18;
+  dino.isUnderground=false; dino.isDucking=false;
+}
+function nextMission(){
+  missionIdx++; missionGain=0;
+  obstacles.length=0; dino.reset();
+  obstacleTimer=40;
+  speed=Math.min(MAX_SPEED, speed+0.35);
+  syncMissionUI();
+}
+
+/* ---------------- 업데이트 ---------------- */
+function updateClouds(){
+  for(const c of clouds){
+    c.x -= (phase==='PLAY'? speed*c.f : 0.4);
+    if(c.x<-60){ c.x=WW+40; c.y=26+Math.random()*42; }
+  }
+}
+function updateObstacles(){
+  if(obstacleTimer>0) obstacleTimer--;
+  else{
+    spawnObstacle();
+    const minGap=Math.max(66,Math.floor(104-speed*2));
+    obstacleTimer=minGap+((Math.random()*55)|0);
+  }
+  const box=dino.getHitbox();
+  for(let i=obstacles.length-1;i>=0;i--){
+    const o=obstacles[i];
+    const isBird=o.type==='bird'||o.type==='dive_bird'||o.type==='wave_bird';
+    o.x -= isBird? speed*1.12 : speed;
+    if(isBird&&frameCount%10===0) o.wingFrame=(o.wingFrame+1)%2;
+
+    if(o.type==='dive_bird'){
+      if(o.x<dino.x+230) o.hasDived=true;
+      if(o.hasDived) o.y=Math.min(GROUND_Y-6,o.y+4.4);
+    } else if(o.type==='wave_bird'){
+      o.phase+=0.11; o.y=o.baseY+Math.sin(o.phase)*24;
+    }
+
+    if(o.type==='puddle'){
+      if(!dino.isUnderground&&!o.triggered){
+        if(hit(box,{x:o.x+2,y:GROUND_Y-6,width:o.width-4,height:14})){
+          o.triggered=true;
+          speed=Math.min(MAX_SPEED,Number((speed*1.1).toFixed(3)));
+          boostBanner=45;
+        }
+      }
+    } else if(o.type==='underground_cactus'){
+      if(dino.isUnderground&&hit(box,{x:o.x+3,y:o.y-o.height+3,width:o.width-6,height:o.height-3})){
+        gameOver(); break;
+      }
+    } else if(!dino.isUnderground){
+      let b;
+      if(isBird) b={x:o.x+5,y:o.y-o.height+5,width:o.width-10,height:o.height-10};
+      else if(o.type==='small_house'){
+        const top=o.y-o.height-HOUSE_TOP_HITBOX_EXTENSION;
+        b={x:o.x+4,y:top,width:o.width-8,height:o.y-top};
+      }
+      else if(o.type==='giant_cactus') b={x:o.x+5,y:o.y-o.height+4,width:o.width-10,height:o.height-4};
+      else b={x:o.x+3,y:o.y-o.height+4,width:o.width-6,height:o.height-4};
+      if(hit(box,b)){ gameOver(); break; }
+    }
+    if(o.x+o.width<-30) obstacles.splice(i,1);
+  }
+}
+function update(){
+  frameCount++;
+  updateClouds();
+  if(boostBanner>0) boostBanner--;
+  if(flash>0) flash--;
+
+  if(phase==='PLAY'){
+    const gain=0.14*(speed/6.5);
+    score+=gain; missionGain+=gain;
+    speed=Math.min(MAX_SPEED,speed+0.0012);
+    groundOffset=(groundOffset+speed)%24;
+    dino.update(); updateObstacles();
+    syncMissionUI();
+    if(phase==='PLAY'&&missionGain>=missionDef(missionIdx).t) clearMission();
+  }
+  else if(phase==='MERGE'){
+    phaseT++; merge=Math.min(1,phaseT/44);
+    dino.update();
+    if(phaseT>=44){ merge=1; phase='HOLD'; phaseT=0; }
+  }
+  else if(phase==='HOLD'){
+    phaseT++; dino.update();
+    if(phaseT>=78){ nextMission(); phase='SPLIT'; phaseT=0; }
+  }
+  else if(phase==='SPLIT'){
+    phaseT++; merge=Math.max(0,1-phaseT/38);
+    dino.update();
+    if(phaseT>=38){ merge=0; phase='PLAY'; phaseT=0; }
+  }
+  else dino.update();
+}
+
+/* ---------------- 장면 그리기 ---------------- */
+function drawGround(){
+  ctx.save();
+  ctx.fillStyle=dino.isUnderground?'#bdbdbd':'#c4c4c4';
+  ctx.fillRect(0,GROUND_Y+2,WW,WH-(GROUND_Y+2));
+  ctx.strokeStyle='#3d3d3d'; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.moveTo(0,GROUND_Y+1); ctx.lineTo(WW,GROUND_Y+1); ctx.stroke();
+  ctx.strokeStyle='#8c8c8c'; ctx.lineWidth=1.5;
+  ctx.beginPath(); ctx.moveTo(0,UNDERGROUND_Y+2); ctx.lineTo(WW,UNDERGROUND_Y+2); ctx.stroke();
+  ctx.fillStyle='#7a7a7a';
+  for(let x=-groundOffset;x<WW;x+=24){
+    ctx.fillRect(x+4,GROUND_Y+7,4,2);
+    ctx.fillRect(x+15,GROUND_Y+12,2,2);
+    ctx.fillRect(x+9,UNDERGROUND_Y+8,5,2);
+  }
+  ctx.restore();
+}
+function drawClouds(){
+  ctx.save(); ctx.fillStyle='#b0b0b0';
+  for(const c of clouds){ ctx.fillRect(c.x,c.y,38,10); ctx.fillRect(c.x+8,c.y-6,20,8); }
+  ctx.restore();
+}
+function drawPuddle(o){
+  ctx.save();
+  ctx.fillStyle=o.triggered?'#9aaec2':'#6b8fb3';
+  ctx.fillRect(o.x+4,GROUND_Y-1,o.width-8,4);
+  ctx.fillRect(o.x,GROUND_Y+1,o.width,3);
+  ctx.fillStyle='#bcd2e8'; ctx.fillRect(o.x+10,GROUND_Y,10,1);
+  ctx.restore();
+}
+function drawSmallHouse(x,bottomY,width,height){
+  const topY=bottomY-height, wallH=54, roofH=height-wallH, wallTop=bottomY-wallH;
+  ctx.fillStyle='#3b3b3b'; ctx.fillRect(x+width-18,topY+2,8,20);
+  ctx.fillStyle='#2b2b2b';
+  const steps=12, stepH=Math.ceil(roofH/steps);
+  for(let i=0;i<steps;i++){
+    const w=Math.max(12,Math.floor(width*((i+1)/steps)));
+    const rx=x+Math.floor((width-w)/2), ry=topY+i*stepH;
+    ctx.fillRect(rx,ry,w,Math.min(stepH,wallTop-ry));
+  }
+  ctx.fillStyle='#484848'; ctx.fillRect(x+6,wallTop,width-12,wallH);
+  ctx.fillStyle='#cfcfcf'; ctx.fillRect(x+14,bottomY-26,12,26);
+  ctx.fillStyle='#2b2b2b'; ctx.fillRect(x+23,bottomY-14,2,2);
+  ctx.fillStyle='#cfcfcf'; ctx.fillRect(x+width-26,wallTop+12,12,12);
+  ctx.fillStyle='#484848';
+  ctx.fillRect(x+width-21,wallTop+12,2,12);
+  ctx.fillRect(x+width-26,wallTop+17,12,2);
+}
+function drawCactus(x,bottomY,width,height,variant){
+  const giant=variant==='giant', ug=variant==='underground';
+  const stemW=giant?10:6, stemX=x+Math.floor((width-stemW)/2);
+  ctx.fillRect(stemX,bottomY-height,stemW,height);
+  const lY=bottomY-Math.floor(height*(giant?0.62:0.65));
+  const reach=giant?7:5, up=giant?14:ug?6:8;
+  ctx.fillRect(x+1,lY,reach,giant?5:4);
+  ctx.fillRect(x+1,lY-up,giant?5:4,up);
+  const rY=bottomY-Math.floor(height*(giant?0.42:0.45)), rUp=giant?16:ug?7:9;
+  ctx.fillRect(x+width-reach-1,rY,reach,giant?5:4);
+  ctx.fillRect(x+width-(giant?6:5),rY-rUp,giant?5:4,rUp);
+}
+function drawBirdSprite(o){
+  const topY=o.y-o.height;
+  ctx.fillStyle = o.type==='dive_bird'?'#232323' : o.type==='wave_bird'?'#555555' : '#3d3d3d';
+  ctx.fillRect(o.x+10,topY+10,22,8);
+  ctx.fillRect(o.x,topY+12,12,5);
+  ctx.fillRect(o.x+30,topY+8,10,6);
+  if(o.type==='dive_bird') ctx.fillRect(o.x+8,topY+6,5,4);
+  else if(o.type==='wave_bird') ctx.fillRect(o.x+38,topY+6,5,4);
+  if(o.wingFrame===0) ctx.fillRect(o.x+14,topY,8,10);
+  else ctx.fillRect(o.x+14,topY+18,8,9);
+}
+function drawObstacles(){
+  ctx.save(); ctx.fillStyle='#3d3d3d';
+  for(const o of obstacles){
+    if(o.type==='puddle') drawPuddle(o);
+    else if(o.type==='cactus'){
+      for(let i=0;i<o.count;i++){
+        drawCactus(o.x+i*o.singleWidth,o.y,o.singleWidth,
+          i===1?Math.max(26,o.height-8):o.height,'normal');
+      }
+    }
+    else if(o.type==='underground_cactus'){
+      ctx.fillStyle='#6e6e6e'; drawCactus(o.x,o.y,o.width,o.height,'underground'); ctx.fillStyle='#3d3d3d';
+    }
+    else if(o.type==='small_house') drawSmallHouse(o.x,o.y,o.width,o.height);
+    else if(o.type==='giant_cactus'){
+      ctx.fillStyle='#3b3b3b'; drawCactus(o.x,o.y,o.width,o.height,'giant'); ctx.fillStyle='#3d3d3d';
+    }
+    else drawBirdSprite(o);
+  }
+  ctx.restore();
+}
+function drawHUD(){
+  ctx.save();
+  ctx.fillStyle='#3d3d3d';
+  ctx.font="bold 19px 'Courier New',Courier,monospace";
+  ctx.textAlign='left';
+  if(dino.isUnderground){
+    const r=Math.max(0,dino.undergroundTimer/UNDERGROUND_MAX_FRAMES);
+    ctx.fillText('UNDERGROUND '+Math.ceil(r*100)+'%',20,34);
+    ctx.fillRect(20,42,Math.floor(150*r),5);
+  } else if(dino.canUseUndergroundSkill){
+    ctx.fillText('SKILL READY [X]',20,34);
+  } else {
+    ctx.fillStyle='#6f6f6f';
+    ctx.fillText('SPD x'+(speed/6.5).toFixed(2),20,34);
+  }
+  if(boostBanner>0){ ctx.fillStyle='#3b6998'; ctx.fillText('PUDDLE BOOST x1.1',20,62); }
+
+  ctx.fillStyle='#3d3d3d'; ctx.textAlign='right';
+  ctx.fillText('HI '+String(highScore).padStart(5,'0')+'   '+
+               String(Math.floor(score)).padStart(5,'0'), WW-22,34);
+
+  ctx.textAlign='center';
+  if(phase==='READY'){
+    ctx.font="bold 24px 'Courier New',Courier,monospace";
+    ctx.fillText('PRESS SPACE TO START',WW/2,116);
+    ctx.font="bold 15px 'Courier New',Courier,monospace";
+    ctx.fillStyle='#5f5f5f';
+    ctx.fillText('세 층이 같은 게임을 동시에 달립니다',WW/2,144);
+  } else if(phase==='OVER'){
+    ctx.font="bold 26px 'Courier New',Courier,monospace";
+    ctx.fillText('G A M E   O V E R',WW/2,104);
+    ctx.font="bold 15px 'Courier New',Courier,monospace";
+    ctx.fillText('[R] 또는 SPACE 로 재시작',WW/2,132);
+  } else if(phase==='MERGE'||phase==='HOLD'){
+    ctx.font="bold 30px 'Courier New',Courier,monospace";
+    ctx.fillText('MISSION '+(missionIdx+1)+' CLEAR!',WW/2,104);
+    ctx.font="bold 16px 'Courier New',Courier,monospace";
+    ctx.fillStyle='#575757';
+    ctx.fillText('세 층이 하나로 합쳐졌습니다',WW/2,132);
+  } else if(phase==='SPLIT'){
+    ctx.font="bold 26px 'Courier New',Courier,monospace";
+    ctx.fillText('MISSION '+(missionIdx+1)+' START',WW/2,104);
+    ctx.font="bold 16px 'Courier New',Courier,monospace";
+    ctx.fillStyle='#575757';
+    ctx.fillText(missionDef(missionIdx).n,WW/2,132);
+  }
+  ctx.restore();
+}
+function renderScene(){
+  ctx.fillStyle='#cfcfcf'; ctx.fillRect(0,0,WW,WH);
+  drawClouds(); drawGround(); drawObstacles(); dino.draw(); drawHUD();
+}
+
+/* ---------------- 3층 합성 ---------------- */
+const ease=t=>t<.5 ? 4*t*t*t : 1-Math.pow(-2*t+2,3)/2;
+
+function layerTransform(i){
+  const t=ease(merge);
+  const s=SPLIT_S+(1-SPLIT_S)*t;
+  const sxp=SX+(MX-SX)*t;
+  const syp=(SY+i*(sh+GAP))+(MY-(SY+i*(sh+GAP)))*t;
+  return {x:sxp,y:syp,w:WW*s,h:WH*s};
+}
+function buildChannels(){
+  for(let i=0;i<3;i++){
+    const c=cctx[i];
+    c.globalCompositeOperation='source-over';
+    c.drawImage(sceneC,0,0);
+    c.globalCompositeOperation='multiply';
+    c.fillStyle=LAYERS[i].ch;
+    c.fillRect(0,0,WW,WH);
+    c.globalCompositeOperation='source-over';
+  }
+}
+function compose(){
+  mctx.setTransform(1,0,0,1,0,0);
+  mctx.fillStyle='#05060a'; mctx.fillRect(0,0,CW,CH);
+
+  // 세 채널을 가산 합성 — 완전히 겹치면 R+G+B = 원래 흑백 화면
+  mctx.globalCompositeOperation='lighter';
+  for(let i=0;i<3;i++){
+    const t=layerTransform(i);
+    mctx.drawImage(chan[i],t.x,t.y,t.w,t.h);
+  }
+  mctx.globalCompositeOperation='source-over';
+
+  // 테두리와 층 이름 (합쳐질수록 흐려진다)
+  const fade=1-ease(merge);
+  if(fade>0.01){
+    mctx.save(); mctx.globalAlpha=fade;
+    mctx.font="bold 15px 'Courier New',Courier,monospace";
+    mctx.textAlign='right'; mctx.textBaseline='middle';
+    for(let i=0;i<3;i++){
+      const t=layerTransform(i);
+      mctx.strokeStyle=LAYERS[i].ui; mctx.lineWidth=2;
+      mctx.strokeRect(t.x-1.5,t.y-1.5,t.w+3,t.h+3);
+      mctx.fillStyle=LAYERS[i].ui;
+      mctx.fillText(LAYERS[i].label,t.x-14,t.y+t.h/2);
+      mctx.save();
+      mctx.translate(t.x+t.w+16,t.y+t.h/2); mctx.rotate(Math.PI/2);
+      mctx.textAlign='center';
+      mctx.fillText(LAYERS[i].label==='1층'?'RED':LAYERS[i].label==='2층'?'GREEN':'BLUE',0,0);
+      mctx.restore();
+      mctx.textAlign='right';
+    }
+    mctx.restore();
+  }
+  // 합체 상태의 테두리
+  const mf=ease(merge);
+  if(mf>0.01){
+    const t=layerTransform(0);
+    mctx.save(); mctx.globalAlpha=mf*0.9;
+    mctx.strokeStyle='#e8eefc'; mctx.lineWidth=2;
+    mctx.strokeRect(t.x-1.5,t.y-1.5,t.w+3,t.h+3);
+    mctx.restore();
+  }
+  // 클리어 섬광
+  if(flash>0){
+    mctx.save(); mctx.globalAlpha=(flash/18)*0.5;
+    mctx.fillStyle='#ffffff'; mctx.fillRect(0,0,CW,CH); mctx.restore();
+  }
+}
+
+/* ---------------- 루프 ---------------- */
+let last=performance.now(), acc=0;
+function loop(now){
+  let dt=now-last; last=now;
+  if(dt>200) dt=200;
+  acc+=dt;
+  let guard=0;
+  while(acc>=STEP && guard++<5){ acc-=STEP; update(); }
+  renderScene(); buildChannels(); compose();
+  requestAnimationFrame(loop);
+}
+
+/* ---------------- 입력 ---------------- */
+window.addEventListener('keydown',e=>{
+  if(e.code==='Space'||e.code==='ArrowUp'){
+    e.preventDefault();
+    if(phase==='OVER') startGame(); else dino.jumpOrSurface();
+  } else if(e.code==='ArrowDown'){ e.preventDefault(); dino.setDuck(true); }
+  else if(e.code==='KeyX'||e.code==='ShiftLeft'||e.code==='ShiftRight'){
+    e.preventDefault(); dino.activateUndergroundSkill();
+  } else if(e.code==='KeyR'){ e.preventDefault(); startGame(); }
+});
+window.addEventListener('keyup',e=>{ if(e.code==='ArrowDown') dino.setDuck(false); });
+main.addEventListener('pointerdown',e=>{
+  e.preventDefault();
+  if(phase==='OVER') startGame(); else dino.jumpOrSurface();
+});
+
+syncMissionUI();
+requestAnimationFrame(loop);
+
+/* 테스트용 */
+window.__DINO={
+  get phase(){return phase;}, get merge(){return merge;},
+  get obstacles(){return obstacles;}, get dino(){return dino;}, get speed(){return speed;},
+  get missionIdx(){return missionIdx;}, get score(){return score;},
+  start:startGame,
+  forceClear(){ missionGain=missionDef(missionIdx).t; },
+  setMission(i){ missionIdx=i; missionGain=0; syncMissionUI(); }
+};
+})();
+</script>
+</body>
+</html>
